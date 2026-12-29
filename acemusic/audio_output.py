@@ -193,12 +193,86 @@ def write_pcm_range(audio, destination, start, end, gain=None):
         raise
 
 
-def write_wav(audio, destination, gain=None):
-    """Publish a complete 24-bit listening WAV atomically and return its applied gain.
+MASTERING_PROFILES = {
+    "default": {"lufs": -16.0, "soft_clip": True, "float32": False, "peak_dbfs": None},
+    "streaming": {"lufs": -14.0, "soft_clip": True, "float32": False, "peak_dbfs": -1.0},
+    "loud": {"lufs": -9.0, "soft_clip": True, "float32": False, "peak_dbfs": -0.3},
+    "raw": {"lufs": None, "soft_clip": False, "float32": False, "peak_dbfs": -6.0},
+    "raw32": {"lufs": None, "soft_clip": False, "float32": True, "peak_dbfs": -6.0},
+}
+
+
+def profile_gain(audio, mastering="default"):
+    """Compute linear gain for the selected mastering profile."""
+    spec = MASTERING_PROFILES.get(mastering or "default")
+    if spec is None:
+        raise ValueError(f"Unknown mastering profile '{mastering}': choose from {', '.join(MASTERING_PROFILES)}")
+    if not len(audio):
+        return 1.0
+    if spec["lufs"] is not None:
+        base = track_gain(audio)
+        delta_db = spec["lufs"] - TARGET_LUFS
+        return float(base * (10.0 ** (delta_db / 20.0)))
+    # Raw/unmastered profile: peak-normalize to target headroom without limiting or soft-clipping.
+    peak = 0.0
+    for start in range(0, len(audio), BLOCK):
+        samples = _listening_samples(audio, start, min(start + BLOCK, len(audio)))
+        chunk_peak = float(np.max(np.abs(samples)))
+        if chunk_peak > peak:
+            peak = chunk_peak
+    if peak <= 1e-9:
+        return 1.0
+    target_linear = 10.0 ** (spec["peak_dbfs"] / 20.0)
+    return float(target_linear / peak)
+
+
+def processed_range_profile(audio, start, end, gain, mastering="default"):
+    """Apply mastering profile gain and optional soft-clipping/ceiling over a range."""
+    spec = MASTERING_PROFILES.get(mastering or "default")
+    if spec is None:
+        raise ValueError(f"Unknown mastering profile '{mastering}'")
+    if not spec["soft_clip"]:
+        samples = _listening_samples(audio, start, end) * np.float32(gain)
+        return samples if spec["float32"] else np.clip(samples, -1.0, 1.0)
+    out = processed_range(audio, start, end, gain)
+    if spec["peak_dbfs"] is not None:
+        ceiling = float(10.0 ** (spec["peak_dbfs"] / 20.0))
+        out = np.clip(out, -ceiling, ceiling)
+    return out
+
+
+def write_wav_float32(audio, destination, gain=None, mastering="raw32"):
+    """Publish a 32-bit IEEE float WAV atomically with clean DAW headroom and return its gain."""
+    gain = profile_gain(audio, mastering) if gain is None else gain
+    destination = Path(destination)
+    with NamedTemporaryFile(dir=destination.parent, suffix=".wav", delete=False) as temporary:
+        path = Path(temporary.name)
+    try:
+        with soundfile.SoundFile(
+            str(path), "w", samplerate=RATE, channels=2, format="WAV", subtype="FLOAT"
+        ) as output:
+            for start in range(0, len(audio), BLOCK):
+                chunk = processed_range_profile(
+                    audio, start, min(start + BLOCK, len(audio)), gain, mastering=mastering
+                )
+                output.write(chunk.astype(np.float32, copy=False))
+        path.replace(destination)
+    finally:
+        path.unlink(missing_ok=True)
+    return gain
+
+
+def write_wav(audio, destination, gain=None, mastering="default"):
+    """Publish a complete 24-bit (or 32-bit float for raw32) WAV atomically and return its applied gain.
 
     A stem passes its song's gain, so exported stems keep the balance of the exported song.
     """
-    gain = track_gain(audio) if gain is None else gain
+    spec = MASTERING_PROFILES.get(mastering or "default")
+    if spec is None:
+        raise ValueError(f"Unknown mastering profile '{mastering}'")
+    if spec["float32"]:
+        return write_wav_float32(audio, destination, gain=gain, mastering=mastering)
+    gain = profile_gain(audio, mastering) if gain is None else gain
     destination = Path(destination)
     with NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
         path = Path(temporary.name)
@@ -206,7 +280,9 @@ def write_wav(audio, destination, gain=None):
         with wave.open(str(path), "wb") as output:
             output.setparams((2, 3, RATE, 0, "NONE", "not compressed"))
             for start in range(0, len(audio), BLOCK):
-                chunk = processed_range(audio, start, min(start + BLOCK, len(audio)), gain)
+                chunk = processed_range_profile(
+                    audio, start, min(start + BLOCK, len(audio)), gain, mastering=mastering
+                )
                 ints = np.rint(chunk * 8388608).clip(-8388608, 8388607).astype("<i4")
                 output.writeframesraw(ints.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
         path.replace(destination)
@@ -215,25 +291,36 @@ def write_wav(audio, destination, gain=None):
     return gain
 
 
-def write_audio(audio, destination, kind, gain=None):
-    """Write the listening master in one of FORMATS and return its applied gain."""
+def write_audio(audio, destination, kind, gain=None, mastering="default", tags=None):
+    """Write the listening master in one of FORMATS and return its applied gain.
+
+    Exports stay 100% tag-free unless `tags` is explicitly provided.
+    """
     settings = FORMATS[kind][1]
     if settings is None:
-        return write_wav(audio, destination, gain)
-    if settings == "aac":
+        applied = write_wav(audio, destination, gain, mastering=mastering)
+    elif settings == "aac":
         destination = Path(destination)
         master = destination.with_name(destination.name + ".master.wav")
         try:
-            gain = write_wav(audio, master, gain)
+            applied = write_wav(audio, master, gain, mastering=mastering)
             encode_aac(master, destination)
         finally:
             master.unlink(missing_ok=True)
-        return gain
-    gain = track_gain(audio) if gain is None else gain
-    with soundfile.SoundFile(str(destination), "w", samplerate=RATE, channels=2, **settings) as output:
-        for start in range(0, len(audio), BLOCK):
-            output.write(processed_range(audio, start, min(start + BLOCK, len(audio)), gain))
-    return gain
+    else:
+        applied = profile_gain(audio, mastering) if gain is None else gain
+        with soundfile.SoundFile(str(destination), "w", samplerate=RATE, channels=2, **settings) as output:
+            for start in range(0, len(audio), BLOCK):
+                output.write(
+                    processed_range_profile(
+                        audio, start, min(start + BLOCK, len(audio)), applied, mastering=mastering
+                    )
+                )
+    if tags:
+        from .tagging import apply_tags
+
+        apply_tags(destination, tags)
+    return applied
 
 
 def committed_pcm(path):

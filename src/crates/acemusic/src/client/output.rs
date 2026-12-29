@@ -55,7 +55,25 @@ impl Client<'_> {
     }
 
     pub(super) fn save_audio(&self, key: &str, output: &str, kind: &str) -> Result<String> {
-        let endpoint = format!("/api/sessions/{key}/{kind}");
+        let mut params = Vec::new();
+        if let Some(mastering) = self.option("mastering") {
+            params.push(format!("mastering={mastering}"));
+        }
+        if self.flag("tag") {
+            params.push("tag=1".into());
+        }
+        if let Some(artist) = self.option("artist") {
+            let encoded = percent_encoding::utf8_percent_encode(
+                artist,
+                percent_encoding::NON_ALPHANUMERIC,
+            );
+            params.push(format!("artist={encoded}"));
+        }
+        let endpoint = if params.is_empty() {
+            format!("/api/sessions/{key}/{kind}")
+        } else {
+            format!("/api/sessions/{key}/{kind}?{}", params.join("&"))
+        };
         if output == "-" {
             let mut stdout = io::stdout().lock();
             self.service.download(&endpoint, &mut stdout)?;
@@ -189,9 +207,51 @@ impl Client<'_> {
         }
     }
 
+    fn parse_bars(spec: Option<&str>) -> Result<Vec<u64>> {
+        let Some(raw) = spec.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(vec![4, 8]);
+        };
+        let mut bars = Vec::new();
+        for part in raw.split(',') {
+            let n: u64 = part
+                .trim()
+                .parse()
+                .with_context(|| format!("Invalid bar count '{part}': expected positive integer"))?;
+            if n == 0 || n > 64 {
+                bail!("Bar count {n} must be between 1 and 64");
+            }
+            bars.push(n);
+        }
+        Ok(bars)
+    }
+
     pub(super) fn export(&self) -> Result<()> {
         self.ensure()?;
         let key = self.song_id(self.required("song"))?;
+        if self.flag("daw-pack") {
+            let out_dir = self
+                .option("output")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let abs_out = if out_dir.is_absolute() {
+                out_dir
+            } else {
+                std::env::current_dir()?.join(out_dir)
+            };
+            let loop_bars = Self::parse_bars(self.option("loops"))?;
+            let payload = json!({
+                "out_dir": abs_out.to_string_lossy(),
+                "mastering": self.option("mastering").unwrap_or("streaming"),
+                "float32": self.flag("float32"),
+                "loop_bars": loop_bars,
+                "tag": self.flag("tag"),
+                "artist": self.option("artist"),
+            });
+            let manifest = self.post(&format!("/api/sessions/{key}/daw-pack"), payload)?;
+            let folder = string(&manifest["folder"]).to_string();
+            self.emit(&manifest, format!("DAW Pack  {folder}"))?;
+            return Ok(());
+        }
         let song = self.details(&key)?;
         let (output, kind) = self.audio_target(string(&song["title"]), &key)?;
         let path = self.save_audio(&key, &output, &kind)?;
@@ -201,6 +261,46 @@ impl Client<'_> {
             let text = Self::export_result(&mut result, &path, saved_score);
             self.emit(&result, text)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn loops(&self) -> Result<()> {
+        self.ensure()?;
+        let key = self.song_id(self.required("song"))?;
+        let out_dir = self
+            .option("output")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("loops"));
+        let abs_out = if out_dir.is_absolute() {
+            out_dir
+        } else {
+            std::env::current_dir()?.join(out_dir)
+        };
+        let bars = Self::parse_bars(self.option("bars"))?;
+        let mut payload = json!({
+            "out_dir": abs_out.to_string_lossy(),
+            "bars": bars,
+            "stems": self.flag("stems"),
+            "mastering": self.option("mastering").unwrap_or("raw"),
+        });
+        if let Some(bpm) = self.args.try_get_one::<f64>("bpm").ok().flatten().copied() {
+            payload["bpm"] = json!(bpm);
+        }
+        if let Some(start_bar) = self
+            .args
+            .try_get_one::<u64>("start-bar")
+            .ok()
+            .flatten()
+            .copied()
+        {
+            payload["start_bar"] = json!(start_bar);
+        }
+        let result = self.post(&format!("/api/sessions/{key}/loops"), payload)?;
+        let count = result["loops"].as_array().map_or(0, Vec::len);
+        self.emit(
+            &result,
+            format!("Loops  {} ({} bar set{})", abs_out.display(), count, if count == 1 { "" } else { "s" }),
+        )?;
         Ok(())
     }
 }
