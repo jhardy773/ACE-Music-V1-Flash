@@ -14,6 +14,7 @@ DO_UPDATE=0
 DO_REBUILD=0
 DO_SETUP=0
 OPEN_BROWSER=1
+SKIP_WARMUP=1
 EXTRA_SERVE_ARGS=()
 
 usage() {
@@ -21,6 +22,8 @@ usage() {
 Usage: ./mac_quickstart.sh [OPTIONS]
 
 Options:
+  --fast-start    Skip the throwaway startup warmup song (default; Ready in ~8s)
+  --full-warmup   Run the full upstream startup warmup song before Ready
   --setup         Re-run `acemusic setup` and `acemusic download --source huggingface`
   --update        Pull latest producer/main commits and rebuild the release binary
   --rebuild       Rebuild target/release/acemusic from source
@@ -33,6 +36,8 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --fast-start) SKIP_WARMUP=1; shift ;;
+    --full-warmup) SKIP_WARMUP=0; shift ;;
     --setup) DO_SETUP=1; shift ;;
     --update) DO_UPDATE=1; DO_REBUILD=1; shift ;;
     --rebuild) DO_REBUILD=1; shift ;;
@@ -122,7 +127,13 @@ if [[ "$OPEN_BROWSER" -eq 1 ]] && command -v open >/dev/null 2>&1; then
   trap 'kill "$OPENER_PID" 2>/dev/null || true' EXIT
 fi
 
-echo "==> Starting ACE Music V1 Flash (Producer Fork) at ${URL}"
+if [[ "$SKIP_WARMUP" -eq 1 ]]; then
+  export ACEMUSIC_SKIP_WARMUP=1
+  echo "==> Starting ACE Music V1 Flash (Producer Fork · fast-start) at ${URL}"
+else
+  unset ACEMUSIC_SKIP_WARMUP
+  echo "==> Starting ACE Music V1 Flash (Producer Fork · full warmup) at ${URL}"
+fi
 echo "    Press Ctrl+C to stop and free unified memory."
 if [[ "${#EXTRA_SERVE_ARGS[@]}" -gt 0 ]]; then
   "$BIN" serve --port "$PORT" "${EXTRA_SERVE_ARGS[@]}"

@@ -404,25 +404,30 @@ class Executor:
             )
             if "--hissyfilter" in commands.get("audio", []):
                 self.info["hissyfilter"] = True
-            self.pipeline.warmup = True
-            preset = json.loads((Path(__file__).parent / "data" / "warmup.json").read_text())
-            frames = WINDOW_FRAMES + HOP if self.args.fixed_window else WINDOW_FRAMES
-            options = validate_options(
-                dict(
-                    preset,
-                    abc=False,
-                    music=True,
-                    seed=831001,
-                    duration=frames / FRAME_RATE,
-                    fixed_window=self.args.fixed_window,
+            if os.environ.get("ACEMUSIC_SKIP_WARMUP", "").strip().lower() in {"1", "true", "yes", "on"}:
+                for worker in dict.fromkeys(self.pipeline.workers.values()):
+                    worker.wait_ready()
+                log.info("fast-start enabled (ACEMUSIC_SKIP_WARMUP=1): workers loaded, skipped throwaway warmup song")
+            else:
+                self.pipeline.warmup = True
+                preset = json.loads((Path(__file__).parent / "data" / "warmup.json").read_text())
+                frames = WINDOW_FRAMES + HOP if self.args.fixed_window else WINDOW_FRAMES
+                options = validate_options(
+                    dict(
+                        preset,
+                        abc=False,
+                        music=True,
+                        seed=831001,
+                        duration=frames / FRAME_RATE,
+                        fixed_window=self.args.fixed_window,
+                    )
                 )
-            )
-            with TemporaryDirectory(prefix="warmup-", dir=self.root.parent) as folder:
-                # Private warmup has no service job, and its files disappear on completion.
-                warm = Session(Path(folder), options)
-                self.executions = {warm.id: warm}
-                self.pipeline.run(warm)
-                self.check_warmup(warm)
+                with TemporaryDirectory(prefix="warmup-", dir=self.root.parent) as folder:
+                    # Private warmup has no service job, and its files disappear on completion.
+                    warm = Session(Path(folder), options)
+                    self.executions = {warm.id: warm}
+                    self.pipeline.run(warm)
+                    self.check_warmup(warm)
             self.refresh_info()
             self.info["readiness"] = "ready"
             log.success(
@@ -522,10 +527,13 @@ class Executor:
             precision = "BF16" if bits == 16 else f"{bits}-bit"
         if ready.get("loop_depth") is not None:
             self.info["loop_depth"] = ready["loop_depth"]
+        audio_backend = ar.get("backend")
+        if audio_backend is None and self.pipeline.staged:
+            audio_backend = getattr(self.args, "backend", None)
         self.info.update(
             flash_precision=precision,
             lm_backend=ready.get("backend"),
-            audio_backend=ar.get("backend"),
+            audio_backend=audio_backend,
             audio_device=ar.get("device"),
             max_batch=self.pipeline.max_batch,
             can_initialize=self.pipeline.can_initialize,
