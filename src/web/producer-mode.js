@@ -34,41 +34,53 @@ function injectStyles() {
       display: none !important;
     }
     #producer-bar {
-      position: sticky;
-      top: 0;
-      z-index: 40;
+      position: relative;
+      z-index: 10;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
-      padding: 8px 14px;
+      gap: 6px 8px;
+      padding: 6px 12px;
       background: #12151c;
       border-bottom: 1px solid #262c3a;
       color: #e7ebf3;
-      font: 12.5px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 12px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
     }
     #producer-bar .pb-badge {
       font-weight: 700;
       letter-spacing: 0.04em;
       text-transform: uppercase;
-      font-size: 10.5px;
-      padding: 3px 7px;
+      font-size: 10px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: #1f332b;
       color: #79e5b2;
+      white-space: nowrap;
     }
     #producer-bar .pb-badge.offline {
       background: #232b3e;
       color: #9dc1ff;
+    }
+    #producer-bar .pb-badge.warming {
+      background: #3a2e14;
+      color: #ffd166;
+    }
+    #producer-bar .pb-badge.failed {
+      background: #3d1c22;
+      color: #ff8a98;
     }
     #producer-bar select, #producer-bar button, #producer-bar input[type="range"] {
       background: #1b202b;
       color: #e7ebf3;
       border: 1px solid #30384b;
       border-radius: 6px;
-      padding: 4px 8px;
-      font-size: 12px;
+      padding: 3px 7px;
+      font-size: 11.5px;
       cursor: pointer;
+    }
+    #producer-bar select {
+      max-width: 220px;
+      text-overflow: ellipsis;
     }
     #producer-bar button.primary {
       background: #2a5bd7;
@@ -79,8 +91,9 @@ function injectStyles() {
     #producer-bar label {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
       color: #b7c0d1;
+      white-space: nowrap;
     }
     #producer-bar .pb-status {
       margin-left: auto;
@@ -168,10 +181,12 @@ async function initProducerMode() {
   bar.innerHTML = `
     <span class="pb-badge">Producer Fork</span>
     <span class="pb-badge offline" id="pb-offline-badge">${config.offline ? "Offline · Local" : "Online Allowed"}</span>
+    <span class="pb-badge warming" id="pb-model-badge" title="Generate unlocks once startup warmup completes">Model: Checking…</span>
     <label><input type="checkbox" id="pb-mode" ${config.producer_mode ? "checked" : ""}> Producer UI</label>
     <select id="pb-primary" title="Primary Style DNA"></select>
     <select id="pb-blend" title="Optional Secondary Style Blend"></select>
-    <label title="Secondary blend weight">Blend <input type="range" id="pb-weight" min="0.15" max="0.85" step="0.05" value="0.35" style="width:62px"></label>
+    <label title="Secondary blend weight">Blend <input type="range" id="pb-weight" min="0.15" max="0.85" step="0.05" value="0.35" style="width:56px"></label>
+    <label title="Purely instrumental (no vocals; sets [Instrumental] in lyrics)"><input type="checkbox" id="pb-instrumental"> Instrumental</label>
     <button type="button" id="pb-apply" class="primary">Apply Style DNA</button>
     <label title="Mastering profile">Master
       <select id="pb-mastering">
@@ -184,7 +199,7 @@ async function initProducerMode() {
     </label>
     <label title="Opt-in ID3/Vorbis/Cover tagging"><input type="checkbox" id="pb-tag" ${config.default_tag ? "checked" : ""}> Tag</label>
     <button type="button" id="pb-daw-pack" title="Export Logic Pro & Cook DAW Pack for current song">Export DAW Pack</button>
-    <button type="button" id="pb-loops" title="Cut 4 & 8-bar seamless loops for current song">Cut 4/8 Loops</button>
+    <button type="button" id="pb-loops" title="Cut 4 & 8-bar loops for current song">Cut 4/8 Loops</button>
     <span class="pb-status" id="pb-status"></span>
   `;
   document.body.prepend(bar);
@@ -192,9 +207,11 @@ async function initProducerMode() {
   const primaryEl = bar.querySelector("#pb-primary");
   const blendEl = bar.querySelector("#pb-blend");
   const weightEl = bar.querySelector("#pb-weight");
+  const instrumentalEl = bar.querySelector("#pb-instrumental");
   const masteringEl = bar.querySelector("#pb-mastering");
   const tagEl = bar.querySelector("#pb-tag");
   const modeEl = bar.querySelector("#pb-mode");
+  const modelBadgeEl = bar.querySelector("#pb-model-badge");
   const statusEl = bar.querySelector("#pb-status");
 
   groupOptions(primaryEl, presets, "Style DNA preset…");
@@ -204,6 +221,53 @@ async function initProducerMode() {
   const setStatus = (msg) => {
     statusEl.textContent = msg;
   };
+
+  async function pollReadiness() {
+    try {
+      const info = await apiJson("/api/info");
+      const r = info.readiness || "ready";
+      modelBadgeEl.classList.remove("warming", "failed");
+      if (r === "ready") {
+        modelBadgeEl.textContent = "Model: Ready";
+        return;
+      }
+      if (r === "failed") {
+        modelBadgeEl.classList.add("failed");
+        modelBadgeEl.textContent = "Model: Failed";
+        if (info.failure?.cause) setStatus(info.failure.cause);
+        return;
+      }
+      modelBadgeEl.classList.add("warming");
+      modelBadgeEl.textContent = `Model: ${r === "warming" ? "Warming up…" : r}`;
+    } catch {
+      modelBadgeEl.classList.add("warming");
+      modelBadgeEl.textContent = "Model: Connecting…";
+    }
+    setTimeout(pollReadiness, 2500);
+  }
+  pollReadiness();
+
+  const syncInstrumentalFields = (isInstrumental) => {
+    const ideaSwitch = document.getElementById("idea-instrumental");
+    if (ideaSwitch && ideaSwitch.checked !== isInstrumental) {
+      ideaSwitch.checked = isInstrumental;
+      ideaSwitch.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    const lyricsInput = document.querySelector("#lyrics, textarea[name='lyrics']");
+    if (lyricsInput) {
+      if (isInstrumental) {
+        lyricsInput.value = "[Instrumental]";
+      } else if (lyricsInput.value.trim() === "[Instrumental]") {
+        lyricsInput.value = "";
+      }
+      lyricsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  };
+
+  instrumentalEl.addEventListener("change", () => {
+    syncInstrumentalFields(instrumentalEl.checked);
+    setStatus(instrumentalEl.checked ? "Instrumental mode on ([Instrumental])" : "Vocals allowed");
+  });
 
   modeEl.addEventListener("change", async () => {
     const enabled = modeEl.checked;
@@ -236,17 +300,21 @@ async function initProducerMode() {
       return;
     }
     const blends = blendEl.value ? [{ id: blendEl.value, weight: parseFloat(weightEl.value) }] : [];
+    const instrumental = instrumentalEl.checked;
     try {
       const composed = await apiJson("/api/style-dna/compose", {
         method: "POST",
-        body: JSON.stringify({ primary: primaryEl.value, blends, raw_caption: true }),
+        body: JSON.stringify({ primary: primaryEl.value, blends, instrumental, raw_caption: true }),
       });
       const captionInput = document.querySelector("#caption, textarea[name='caption'], textarea[data-field='caption']");
       if (captionInput) {
         captionInput.value = composed.caption;
         captionInput.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      setStatus(`Loaded ${primaryEl.value}${blendEl.value ? ` + ${blendEl.value}` : ""} (${composed.bpm} BPM · raw caption)`);
+      if (instrumental) syncInstrumentalFields(true);
+      setStatus(
+        `Loaded ${primaryEl.value}${blendEl.value ? ` + ${blendEl.value}` : ""} (${composed.bpm} BPM · ${instrumental ? "instrumental" : "vocals"} · raw caption)`
+      );
     } catch (e) {
       setStatus(e.message);
     }
