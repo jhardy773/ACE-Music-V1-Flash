@@ -49,6 +49,21 @@ fn audio(command: Command) -> Command {
             )
             .value_parser(["flac", "mp3", "wav", "m4a", "opus", "ogg"]),
         )
+        .arg(
+            text(
+                "mastering",
+                "Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float)",
+            )
+            .value_parser(["default", "streaming", "loud", "raw", "raw32"]),
+        )
+        .arg(flag(
+            "tag",
+            "Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default",
+        ))
+        .arg(text(
+            "artist",
+            "Artist metadata tag when --tag is enabled (defaults to settings default_artist)",
+        ))
 }
 
 fn model_options(command: Command, multiple: bool) -> Command {
@@ -251,7 +266,19 @@ fn service_options(command: Command) -> Command {
                 .conflicts_with_all(["target", "bits"]),
         )
         .arg(flag("staged", "Unload LM before audio inference; disables streaming overlap"))
-        .arg(flag("fixed-window", "Use fixed 768-frame audio workers (already enabled)"));
+        .arg(flag("fixed-window", "Use fixed 768-frame audio workers (already enabled)"))
+        .arg(
+            flag("offline", "Force offline privacy mode (disable updates and online cloud providers)")
+                .conflicts_with("allow-online"),
+        )
+        .arg(
+            flag("allow-online", "Allow online cloud providers and update checks for this launch")
+                .conflicts_with("offline"),
+        )
+        .arg(flag(
+            "allow-unauthenticated-remote",
+            "Allow non-loopback HTTP access without ACEMUSIC_API_TOKEN (not recommended)",
+        ));
     for (name, help) in [
         (
             "models",
@@ -448,6 +475,22 @@ pub fn parser() -> Command {
         .conflicts_with("cover"),
     )
     .arg(hissyfilter())
+    .arg(flag(
+        "raw-caption",
+        "Lock plan_caption and plan_caption_prompt to your exact prompt (bypass planner rewrite)",
+    ))
+    .arg(text(
+        "style-dna",
+        "Curated Style DNA preset ID (run `acemusic styles` to list; enables --raw-caption by default)",
+    ))
+    .arg(
+        text(
+            "blend",
+            "Secondary Style DNA preset blend as ID[:WEIGHT] (e.g. stevie-rhodes-ballad:0.35); repeatable",
+        )
+        .requires("style-dna")
+        .action(ArgAction::Append),
+    )
     .arg(
         flag(
             "plan-caption-prompt",
@@ -629,7 +672,38 @@ pub fn parser() -> Command {
             .arg(text("seed", "New DiT seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
             .arg(text("strength", "How far the audio may move from the song's, above 0 and up to 1 (default 1: made from noise alone)").value_parser(value_parser!(f64)))
             .arg(hissyfilter()))
-        .subcommand(audio(client("export", "Save a song's audio").arg(song(true))))
+        .subcommand(audio(client("export", "Save a song's audio or a complete Logic Pro / Cook DAW pack").arg(song(true)))
+            .arg(flag("daw-pack", "Export a complete Logic Pro & Cook DAW Pack folder (master, raw, stems, loops, MIDI, ABC, lyrics, manifest.json)"))
+            .arg(flag("float32", "With --daw-pack: also include a 32-bit float unmastered WAV (-6 dBFS)").requires("daw-pack"))
+            .arg(text("loops", "With --daw-pack: comma-separated bar counts for seamless loops (e.g. 4,8,16; default 4,8)").requires("daw-pack")))
+        .subcommand(client("loops", "Cut BPM/bar-snapped seamless loops from a song and optional stems").arg(song(true))
+            .arg(text("bars", "Comma-separated bar lengths (default 4,8)"))
+            .arg(text("bpm", "Override BPM instead of using the song plan's BPM").value_parser(value_parser!(f64)))
+            .arg(text("start-bar", "Explicit starting bar index (0-based)").value_parser(value_parser!(u64)))
+            .arg(flag("stems", "Also cut synchronized loops for all separated stems"))
+            .arg(text("mastering", "Mastering profile for loops (default raw)").value_parser(["default", "streaming", "loud", "raw", "raw32"]))
+            .arg(text("output", "Directory to save loop WAV files into").short('o')))
+        .subcommand(client("styles", "List, search, or blend curated Style DNA presets (The-Dream, Stevie Wonder, 70s-2000s R&B, 90s-2010s Hip-Hop)")
+            .arg(text("family", "Filter by family: the-dream, stevie-wonder, rnb-70s-2000s, hiphop-90s-2010s, custom"))
+            .arg(text("query", "Match preset ID, name, era, or sonic descriptors"))
+            .arg(text("compose", "Preview a composed prompt for this primary Style DNA preset ID"))
+            .arg(text("blend", "With --compose: secondary Style DNA blend as ID[:WEIGHT]; repeatable").requires("compose").action(ArgAction::Append))
+            .arg(text("notes", "With --compose: extra producer notes appended to the prompt").requires("compose"))
+            .arg(text("bpm", "With --compose: override BPM").requires("compose").value_parser(value_parser!(f64)))
+            .arg(text("key", "With --compose: override key signature").requires("compose"))
+            .arg(flag("instrumental", "With --compose: omit vocal descriptors").requires("compose"))
+            .arg(flag("abc", "With --compose: include the preset's starter ABC chord progression").requires("compose")))
+        .subcommand(lyrics(client("sweep", "Generate a batch of seed variations sequentially and rank them into an HTML/JSON audition sheet"))
+            .arg(Arg::new("description").help("Prompt description or extra notes when --style-dna is set"))
+            .arg(text("style-dna", "Primary Style DNA preset ID"))
+            .arg(text("blend", "Secondary Style DNA blend as ID[:WEIGHT]; repeatable").requires("style-dna").action(ArgAction::Append))
+            .arg(text("seeds", "Number of sequential takes to generate (default 4)").value_parser(value_parser!(u64).range(1..=32)))
+            .arg(text("seed", "Starting seed (increments by 1 per take)").allow_negative_numbers(true).value_parser(value_parser!(i64)))
+            .arg(text("duration", "Target length in seconds").value_parser(value_parser!(f64)))
+            .arg(flag("abc", "Generate an ABC score before the music"))
+            .arg(flag("raw-caption", "Lock plan_caption to your exact prompt"))
+            .arg(text("mastering", "Mastering profile for audition WAVs (default streaming)").value_parser(["default", "streaming", "loud", "raw", "raw32"]))
+            .arg(text("output", "Folder for audition WAVs and audition.html (default ./auditions)").short('o')))
         .subcommand(client("upload", "Add an audio file to the library")
             .arg(Arg::new("file").required(true)))
         .subcommand(lyrics(client("edit", "Change song title or uploaded lyrics/description").arg(song(true)))

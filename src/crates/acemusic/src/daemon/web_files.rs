@@ -1,9 +1,10 @@
 //! The web page's files, compiled into the program, and a version that changes when any of them does.
 
 /// Every file `static_file` serves.
-const STATIC_PATHS: [&str; 110] = [
+const STATIC_PATHS: [&str; 111] = [
     "/",
     "/app.js",
+    "/producer-mode.js",
     "/stage-timeline.js",
     "/profile.js",
     "/i18n.js",
@@ -568,6 +569,10 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/v1.webp" => ("image/webp", include_bytes!("../../../../web/v1.webp")),
         "/v1.1.webp" => ("image/webp", include_bytes!("../../../../web/v1.1.webp")),
         "/logo.jpg" => ("image/jpeg", include_bytes!("../../../../web/logo.jpg")),
+        "/producer-mode.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/producer-mode.js"),
+        ),
         _ => return None,
     })
 }

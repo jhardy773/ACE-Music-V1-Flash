@@ -37,7 +37,8 @@ impl Client<'_> {
             .option("description")
             .filter(|s| !s.is_empty())
             .or_else(|| chosen.as_ref().and_then(|r| r["caption"].as_str()))
-            .context("Give a description, or --example ID (see `acemusic examples`)")?;
+            .or_else(|| self.option("style-dna").map(|_| ""))
+            .context("Give a description, --style-dna ID, or --example ID (see `acemusic styles` / `acemusic examples`)")?;
         // Everything checkable here comes before ensure(), which may start the service
         // and prepare its Python environment: a mistyped option must not cost that.
         let lyrics = self.lyrics(chosen.as_ref().and_then(|r| r["lyrics"].as_str()), true)?;
@@ -73,15 +74,47 @@ impl Client<'_> {
                 "--plan-caption-prompt needs a description from --plan-caption, --plan-caption-file or the plan file"
             );
         }
+        let style_dna_payload = if let Some(style_id) = self.option("style-dna") {
+            let blend_specs: Vec<String> = self
+                .args
+                .try_get_many::<String>("blend")
+                .ok()
+                .flatten()
+                .map(|vals| vals.cloned().collect())
+                .unwrap_or_default();
+            let blends = acemusic::style_dna::parse_blends(&blend_specs)?;
+            let notes = (!description.trim().is_empty()).then_some(description);
+            Some(acemusic::style_dna::compose(
+                style_id,
+                &blends,
+                notes,
+                None,
+                None,
+                lyrics.trim().is_empty() && notes.is_some_and(|n| n.to_ascii_lowercase().contains("instrumental")),
+                self.flag("abc"),
+                true,
+            )?)
+        } else {
+            None
+        };
+        let effective_caption = style_dna_payload
+            .as_ref()
+            .and_then(|p| p["caption"].as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| description.to_string());
+        let raw_caption = self.flag("raw-caption") || style_dna_payload.is_some();
         self.ensure()?;
         let mut request = json!({
-            "caption": description,
+            "caption": effective_caption,
             "lyrics": lyrics,
             "abc": self.flag("abc"),
             "music": music,
             "streaming": !self.flag("whole-song"),
             "concurrency": self.args.try_get_one::<u8>("concurrency").ok().flatten().copied().unwrap_or(1),
         });
+        if raw_caption && plan_caption.is_none() {
+            request["raw_caption"] = json!(true);
+        }
         if let Some(value) = self.args.get_one::<i64>("seed") {
             request["seed"] = json!(value);
         }

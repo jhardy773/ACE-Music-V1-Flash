@@ -731,6 +731,76 @@ fn dispatch(
                 acemusic::update::status()
             }
         }
+        ("GET", "/api/style-dna") => {
+            let family = query.get("family").map(String::as_str);
+            let q = query.get("q").map(String::as_str);
+            json!({"presets": acemusic::style_dna::list(family, q)})
+        }
+        ("POST", "/api/style-dna/compose") => {
+            let primary = data["primary"]
+                .as_str()
+                .context("primary Style DNA preset ID is required")?;
+            let mut blends = Vec::new();
+            for item in data["blends"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(w)) = (item["id"].as_str(), item["weight"].as_f64()) {
+                    blends.push((id.to_string(), w));
+                }
+            }
+            acemusic::style_dna::compose(
+                primary,
+                &blends,
+                data["notes"].as_str(),
+                data["bpm"].as_f64(),
+                data["keyscale"].as_str(),
+                data["instrumental"] == true,
+                data["include_abc"] == true,
+                data["raw_caption"].as_bool().unwrap_or(true),
+            )?
+        }
+        ("GET", "/api/producer") => {
+            let saved = acemusic::settings::read();
+            json!({
+                "producer_mode": saved["producer_mode"].as_bool().unwrap_or(true),
+                "offline": acemusic::privacy::offline_mode(),
+                "default_artist": saved["default_artist"].as_str().unwrap_or(""),
+                "default_mastering": saved["default_mastering"].as_str().unwrap_or("streaming"),
+                "default_tag": saved["default_tag"].as_bool().unwrap_or(false),
+                "watch_folder": saved["watch_folder"].as_str().unwrap_or(""),
+                "post_export_hook": saved["post_export_hook"].as_str().unwrap_or(""),
+            })
+        }
+        ("POST", "/api/producer") => {
+            let mut patch = serde_json::Map::new();
+            for key in ["producer_mode", "offline", "default_tag"] {
+                if let Some(v) = data.get(key).and_then(Value::as_bool) {
+                    patch.insert(key.into(), json!(v));
+                }
+            }
+            for key in [
+                "default_artist",
+                "default_mastering",
+                "watch_folder",
+                "post_export_hook",
+            ] {
+                if let Some(v) = data.get(key).and_then(Value::as_str) {
+                    patch.insert(key.into(), json!(v.trim()));
+                }
+            }
+            if !patch.is_empty() {
+                acemusic::settings::merge(&Value::Object(patch))?;
+            }
+            let saved = acemusic::settings::read();
+            json!({
+                "producer_mode": saved["producer_mode"].as_bool().unwrap_or(true),
+                "offline": acemusic::privacy::offline_mode(),
+                "default_artist": saved["default_artist"].as_str().unwrap_or(""),
+                "default_mastering": saved["default_mastering"].as_str().unwrap_or("streaming"),
+                "default_tag": saved["default_tag"].as_bool().unwrap_or(false),
+                "watch_folder": saved["watch_folder"].as_str().unwrap_or(""),
+                "post_export_hook": saved["post_export_hook"].as_str().unwrap_or(""),
+            })
+        }
+        ("POST", "/api/audition-sheet") => app.engine().call("audition_sheet", data)?,
         ("POST", "/api/settings") => {
             let _admission = app.admission.lock().unwrap();
             if app.profiles.lock().unwrap().active() {
@@ -1177,10 +1247,46 @@ fn session_route(
             if job.samples == 0 {
                 bail!("This version has no audio yet");
             }
+            let mastering = query
+                .get("mastering")
+                .map(String::as_str)
+                .unwrap_or("default");
+            let tag_enabled = query
+                .get("tag")
+                .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+            let tags = if tag_enabled {
+                let saved = acemusic::settings::read();
+                let artist = query
+                    .get("artist")
+                    .map(String::as_str)
+                    .or_else(|| saved["default_artist"].as_str());
+                let cover = ["cover.png", "cover.jpg"]
+                    .iter()
+                    .map(|name| directory.join(name))
+                    .find(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().into_owned());
+                json!({
+                    "title": job.song["title"],
+                    "artist": artist,
+                    "bpm": job.song["plan"]["bpm"],
+                    "key": job.song["plan"]["keyscale"],
+                    "lyrics": job.song["lyrics"],
+                    "cover_path": cover,
+                })
+            } else {
+                Value::Null
+            };
             let filename = format!("export-{}.{}", new_id(), format);
             app.engine().call(
                 "export",
-                json!({"id":id,"samples":job.samples,"format":format,"file":filename}),
+                json!({
+                    "id": id,
+                    "samples": job.samples,
+                    "format": format,
+                    "file": filename,
+                    "mastering": mastering,
+                    "tags": tags,
+                }),
             )?;
             let mut reply = Reply::file(directory.join(filename), export_media(format), true);
             let title = job.song["title"].as_str().unwrap_or(&id[..8]);
@@ -1194,6 +1300,139 @@ fn session_route(
                 format
             ));
             return Ok(reply);
+        }
+        ("POST", "loops") => {
+            if job.samples == 0 {
+                bail!("This version has no audio yet");
+            }
+            let bpm = data["bpm"]
+                .as_f64()
+                .or_else(|| job.song["plan"]["bpm"].as_f64())
+                .context("BPM is required to cut bar-grid loops (pass bpm or use a song with a BPM plan)")?;
+            let out_dir = data["out_dir"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| directory.join("loops"));
+            let stems = if data["stems"] == true {
+                let record: Value = fs::read(directory.join("stems.json"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or(Value::Null);
+                let scale = record["scale"].as_f64().unwrap_or(1.0);
+                record["stems"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|s| s["name"].as_str())
+                            .map(|name| json!({"name": name, "file": format!("stems/{name}.opus"), "scale": scale}))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            app.engine().call(
+                "loops",
+                json!({
+                    "id": id,
+                    "samples": job.samples,
+                    "bpm": bpm,
+                    "beats_per_bar": data["beats_per_bar"].as_u64().unwrap_or(4),
+                    "bars": data.get("bars").cloned().unwrap_or_else(|| json!([4, 8])),
+                    "start_bar": data.get("start_bar"),
+                    "out_dir": out_dir.to_string_lossy(),
+                    "mastering": data["mastering"].as_str().unwrap_or("raw"),
+                    "stems": stems,
+                }),
+            )?
+        }
+        ("POST", "daw-pack") => {
+            if job.samples == 0 {
+                bail!("This version has no audio yet");
+            }
+            let saved = acemusic::settings::read();
+            let out_dir = data["out_dir"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| directory.join("daw-packs"));
+            let stems_record: Value = fs::read(directory.join("stems.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            let scale = stems_record["scale"].as_f64().unwrap_or(1.0);
+            let stems: Vec<Value> = stems_record["stems"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|s| s["name"].as_str())
+                        .map(|name| json!({"name": name, "file": format!("stems/{name}.opus"), "scale": scale}))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let tags = if data["tag"] == true {
+                let artist = data["artist"]
+                    .as_str()
+                    .or_else(|| saved["default_artist"].as_str());
+                let cover = ["cover.png", "cover.jpg"]
+                    .iter()
+                    .map(|name| directory.join(name))
+                    .find(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().into_owned());
+                json!({
+                    "title": job.song["title"],
+                    "artist": artist,
+                    "bpm": job.song["plan"]["bpm"],
+                    "key": job.song["plan"]["keyscale"],
+                    "lyrics": job.song["lyrics"],
+                    "cover_path": cover,
+                })
+            } else {
+                Value::Null
+            };
+            let mut manifest = app.engine().call(
+                "daw_pack",
+                json!({
+                    "id": id,
+                    "samples": job.samples,
+                    "out_dir": out_dir.to_string_lossy(),
+                    "title": job.song["title"],
+                    "bpm": job.song["plan"]["bpm"],
+                    "keyscale": job.song["plan"]["keyscale"],
+                    "timesignature": job.song["plan"]["timesignature"].as_str().unwrap_or("4/4"),
+                    "lyrics": job.song["lyrics"],
+                    "abc": job.song["score"],
+                    "stems": stems,
+                    "stem_model": stems_record["model"],
+                    "mastering": data["mastering"].as_str().unwrap_or("streaming"),
+                    "float32": data["float32"] == true,
+                    "loop_bars": data.get("loop_bars").cloned().unwrap_or_else(|| json!([4, 8])),
+                    "tags": tags,
+                    "meta": {
+                        "seed": job.song["seed"],
+                        "caption": job.song["caption"],
+                    }
+                }),
+            )?;
+            if let Some(pack_dir) = manifest["folder"].as_str()
+                && let Ok(hook_report) =
+                    acemusic::hooks::after_daw_pack(std::path::Path::new(pack_dir), &saved)
+            {
+                manifest["hooks"] = hook_report;
+            }
+            manifest
+        }
+        ("POST", "score-take") => {
+            if job.samples == 0 {
+                bail!("This version has no audio yet");
+            }
+            app.engine().call(
+                "score_take",
+                json!({
+                    "id": id,
+                    "samples": job.samples,
+                    "target_duration": data["target_duration"].as_f64(),
+                }),
+            )?
         }
         ("GET", "visuals") => {
             return super::visuals::model_data(app, id, job.checkpoint.as_deref(), job.elapsed);

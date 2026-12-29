@@ -56,6 +56,25 @@ def small_mac():
     return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") < 24 * 2**30
 
 
+def constrained_mac():
+    """Whether this Mac has <= 24 GiB unified memory (or forced via ACEMUSIC_UNLOAD_FOR_STEMS=1)."""
+    if os.environ.get("ACEMUSIC_UNLOAD_FOR_STEMS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if sys.platform != "darwin":
+        return False
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") <= 24 * 2**30
+
+
+def _clear_mlx_cache():
+    """Release cached Metal buffers if MLX is imported in this process."""
+    mlx_core = sys.modules.get("mlx.core")
+    if mlx_core is not None and hasattr(mlx_core, "metal") and hasattr(mlx_core.metal, "clear_cache"):
+        try:
+            mlx_core.metal.clear_cache()
+        except Exception:
+            pass
+
+
 class Computation(Session):
     """Pipeline-compatible computation state; public state and events belong to Rust.
 
@@ -1328,12 +1347,25 @@ class Executor:
         def remember(server):
             self.remember_tool(server)
 
+        resident = list(self.pipeline.workers) if getattr(self, "pipeline", None) else []
+        unloaded = []
+        if resident and constrained_mac():
+            log.info("unloading resident workers ({}) before stem separation on <=24 GiB Mac", ", ".join(resident))
+            self.pipeline.stop(*resident)
+            _clear_mlx_cache()
+            unloaded = resident
+
         try:
             with TemporaryDirectory(prefix="ace-sep-") as temp, progress.track(directory, "sep", [("separate", 1)]) as tracked:
                 tracked.step("separate")
                 stems = separate(data["recipe"], data["server"], np.array(audio), temp, remember)
         finally:
             self.separation_server = None
+            if unloaded and not self.shutting_down.is_set():
+                _clear_mlx_cache()
+                self.pipeline.start(*unloaded)
+                for worker in dict.fromkeys(self.pipeline.workers.values()):
+                    worker.wait_ready()
         seconds = perf_counter() - started
         written, scale = stem_files.write(stems, output)
         metadata = data.get("metadata") or {}
@@ -1560,6 +1592,14 @@ class Executor:
             except (ValueError, RuntimeError, OSError) as error:
                 result.update(ready=False, error=str(error))
             return result
+        if op == "audition_sheet":
+            from .sweep import write_audition_sheet
+
+            return write_audition_sheet(
+                data.get("takes") or [],
+                Path(data["out_dir"]),
+                title=data.get("title") or "ACE Music Seed Sweep",
+            )
         directory = self.root / data["id"]
         if op == "upload":
             content = (directory / "upload").read_bytes()
@@ -1586,8 +1626,65 @@ class Executor:
         )
         if op == "export":
             path = directory / data["file"]
-            write_audio(audio, path, data["format"])
+            write_audio(
+                audio,
+                path,
+                data["format"],
+                mastering=data.get("mastering") or "default",
+                tags=data.get("tags"),
+            )
             return {"file": path.name}
+        if op == "loops":
+            from .loop_cutter import cut_loops
+            from . import stems as stem_files
+
+            stem_map = {}
+            for stem_item in data.get("stems") or []:
+                stem_map[stem_item["name"]] = stem_files.read(
+                    directory / stem_item["file"], stem_item.get("scale") or 1.0, len(audio) or None
+                )
+            loops = cut_loops(
+                audio,
+                float(data["bpm"]),
+                Path(data["out_dir"]),
+                bars_list=data.get("bars") or (4, 8),
+                beats_per_bar=int(data.get("beats_per_bar") or 4),
+                start_bar=data.get("start_bar"),
+                stems=stem_map or None,
+                mastering=data.get("mastering") or "raw",
+            )
+            return {"loops": loops}
+        if op == "daw_pack":
+            from .daw_pack import export_daw_pack
+            from . import stems as stem_files
+
+            stem_map = {}
+            for stem_item in data.get("stems") or []:
+                stem_map[stem_item["name"]] = stem_files.read(
+                    directory / stem_item["file"], stem_item.get("scale") or 1.0, len(audio) or None
+                )
+            return export_daw_pack(
+                audio,
+                Path(data["out_dir"]),
+                title=data.get("title"),
+                song_id=data.get("id"),
+                bpm=data.get("bpm"),
+                keyscale=data.get("keyscale"),
+                timesignature=data.get("timesignature") or "4/4",
+                lyrics=data.get("lyrics"),
+                abc=data.get("abc"),
+                stems=stem_map or None,
+                stem_model=data.get("stem_model"),
+                master_profile=data.get("mastering") or "streaming",
+                include_float32=bool(data.get("float32")),
+                loop_bars=data.get("loop_bars"),
+                tags=data.get("tags"),
+                extra_meta=data.get("meta"),
+            )
+        if op == "score_take":
+            from .sweep import score_audio_take
+
+            return score_audio_take(audio, target_duration=data.get("target_duration"))
         if op == "reference":
             # A voice reference uploaded for one song, kept as 48 kHz stereo float PCM.
             folder = directory / "references"

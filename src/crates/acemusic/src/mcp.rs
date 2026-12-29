@@ -131,7 +131,49 @@ pub fn tools() -> Value {
         {"name": "show_song", "description": "A song's description, lyrics, tempo, key and length.", "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "required": ["song"], "properties": {"song": song}}},
         {"name": "status", "description": "Whether the music models are loaded, what is being made, and whether songs are made online and billed.", "annotations": {"readOnlyHint": true},
-         "inputSchema": {"type": "object", "properties": {}}}
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "list_style_dna", "description": "List or filter curated Style DNA presets (The-Dream full discography including Sextape eras, Stevie Wonder, 70s-2000s R&B, 90s-2010s Hip-Hop).", "annotations": {"readOnlyHint": true},
+         "inputSchema": {"type": "object", "properties": {
+            "family": {"type": "string", "enum": ["the-dream", "stevie-wonder", "rnb-70s-2000s", "hiphop-90s-2010s", "custom"]},
+            "query": {"type": "string"}}}},
+        {"name": "generate_with_style", "description": "Generate a local song using a curated Style DNA preset, optional secondary blends, raw-caption bypass, and selectable mastering profile.",
+         "inputSchema": {"type": "object", "required": ["style_dna"], "properties": {
+            "style_dna": {"type": "string", "description": "Primary Style DNA preset ID from list_style_dna"},
+            "blends": {"type": "array", "items": {"type": "string"}, "description": "Optional secondary blends as ID:WEIGHT, e.g. stevie-rhodes-ballad:0.35"},
+            "notes": {"type": "string", "description": "Extra producer notes appended to the composed prompt"},
+            "lyrics": {"type": "string", "description": "Lyrics with section tags; omit for instrumental"},
+            "seconds": {"type": "number", "minimum": 5, "maximum": 600},
+            "abc": {"type": "boolean", "default": false},
+            "mastering": {"type": "string", "enum": ["default", "streaming", "loud", "raw", "raw32"], "default": "streaming"},
+            "format": {"type": "string", "enum": ["flac", "mp3", "wav", "m4a", "opus", "ogg"], "default": "wav"},
+            "folder": folder}}},
+        {"name": "export_daw_pack", "description": "Export a complete Logic Pro & Cook DAW Pack folder (mastered WAV, raw -6 dBFS WAV, optional 32-bit float WAV, stems, 4/8-bar seamless loops, MIDI, ABC score, lyrics, manifest.json).",
+         "inputSchema": {"type": "object", "required": ["song"], "properties": {
+            "song": song,
+            "mastering": {"type": "string", "enum": ["default", "streaming", "loud", "raw", "raw32"], "default": "streaming"},
+            "float32": {"type": "boolean", "default": false},
+            "loops": {"type": "string", "default": "4,8", "description": "Comma-separated bar lengths, e.g. 4,8,16"},
+            "tag": {"type": "boolean", "default": false},
+            "artist": {"type": "string"},
+            "folder": folder}}},
+        {"name": "cut_loops", "description": "Cut BPM/bar-snapped seamless loops (4/8/16 bars) from a finished song and optional stems for Logic Pro or Cook.",
+         "inputSchema": {"type": "object", "required": ["song"], "properties": {
+            "song": song,
+            "bars": {"type": "string", "default": "4,8"},
+            "bpm": {"type": "number"},
+            "stems": {"type": "boolean", "default": true},
+            "mastering": {"type": "string", "enum": ["default", "streaming", "loud", "raw", "raw32"], "default": "raw"},
+            "folder": folder}}},
+        {"name": "run_seed_sweep", "description": "Generate N sequential seed variations with Style DNA and rank them into an HTML/JSON audition sheet scored for clipping, dynamics, and spectral drift.",
+         "inputSchema": {"type": "object", "properties": {
+            "style_dna": {"type": "string"},
+            "blends": {"type": "array", "items": {"type": "string"}},
+            "description": {"type": "string"},
+            "lyrics": {"type": "string"},
+            "seeds": {"type": "integer", "minimum": 1, "maximum": 32, "default": 4},
+            "seconds": {"type": "number", "minimum": 5, "maximum": 600},
+            "mastering": {"type": "string", "enum": ["default", "streaming", "loud", "raw", "raw32"], "default": "streaming"},
+            "folder": folder}}}
     ])
 }
 
@@ -522,6 +564,92 @@ impl Server {
             ]),
             "show_song" => self.ask(&["show", "--json", "--", needed("song")?]),
             "status" => self.ask(&["ps", "--json"]),
+            "list_style_dna" => {
+                add("family", own("family"));
+                add("query", own("query"));
+                Self::run(self.command(&[head("styles"), run].concat()), |_| {})
+            }
+            "generate_with_style" => {
+                add("style-dna", Some(needed("style_dna")?.to_owned()));
+                for b in given["blends"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    add("blend", Some(b.to_owned()));
+                }
+                add("lyrics", own("lyrics"));
+                add("duration", number("seconds"));
+                add("mastering", own("mastering"));
+                add("format", own("format"));
+                if given["abc"] == true {
+                    run.push("--abc".into());
+                }
+                let mut words = [head("run"), run].concat();
+                if let Some(notes) = own("notes") {
+                    words.push("--".into());
+                    words.push(notes);
+                }
+                self.begin(words, text("folder"))
+            }
+            "export_daw_pack" => {
+                add("mastering", own("mastering"));
+                add("loops", own("loops"));
+                add("artist", own("artist"));
+                run.push("--daw-pack".into());
+                if given["float32"] == true {
+                    run.push("--float32".into());
+                }
+                if given["tag"] == true {
+                    run.push("--tag".into());
+                }
+                if let Some(out) = text("folder") {
+                    run.push("--output".into());
+                    run.push(out.to_owned());
+                }
+                let words = [head("export"), run, vec!["--".into(), needed("song")?.into()]].concat();
+                Self::run(self.command(&words), |_| {})
+            }
+            "cut_loops" => {
+                add("bars", own("bars"));
+                add("bpm", number("bpm"));
+                add("mastering", own("mastering"));
+                if given["stems"] != false {
+                    run.push("--stems".into());
+                }
+                if let Some(out) = text("folder") {
+                    run.push("--output".into());
+                    run.push(out.to_owned());
+                }
+                let words = [head("loops"), run, vec!["--".into(), needed("song")?.into()]].concat();
+                Self::run(self.command(&words), |_| {})
+            }
+            "run_seed_sweep" => {
+                add("style-dna", own("style_dna"));
+                for b in given["blends"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    add("blend", Some(b.to_owned()));
+                }
+                add("lyrics", own("lyrics"));
+                add("seeds", number("seeds"));
+                add("duration", number("seconds"));
+                add("mastering", own("mastering"));
+                if let Some(out) = text("folder") {
+                    run.push("--output".into());
+                    run.push(out.to_owned());
+                }
+                let mut words = [head("sweep"), run].concat();
+                if let Some(desc) = own("description") {
+                    words.push("--".into());
+                    words.push(desc);
+                }
+                self.begin(words, text("folder"))
+            }
             _ => bail!("Unknown tool {name}"),
         }
     }
@@ -623,7 +751,21 @@ mod tests {
             .answer(&json!({"id": "a", "method": "tools/list"}))
             .unwrap();
         assert_eq!(list["id"], "a");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 18);
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 23);
+        let names: Vec<&str> = tools
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for expected in [
+            "list_style_dna",
+            "generate_with_style",
+            "export_daw_pack",
+            "cut_loops",
+            "run_seed_sweep",
+        ] {
+            assert!(names.contains(&expected), "missing MCP tool {expected}");
+        }
         assert_eq!(
             server
                 .answer(&json!({"id": 2, "method": "resources/list"}))

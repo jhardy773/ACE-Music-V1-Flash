@@ -3,6 +3,7 @@ use crate::{Interrupted, interrupted, score, service::Service, terminal};
 mod cover;
 mod output;
 mod pictures;
+mod producer;
 mod profile;
 mod project;
 mod prompts;
@@ -244,6 +245,9 @@ impl<'a> Client<'a> {
             "encode" => self.encode(),
             "reference" => self.reference(),
             "export" => self.export(),
+            "loops" => self.loops(),
+            "styles" => self.styles(),
+            "sweep" => self.sweep(),
             "upload" => self.upload(),
             "edit" => self.edit(),
             "plan" => self.plan(),

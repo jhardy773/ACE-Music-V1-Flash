@@ -45,7 +45,10 @@ Commands:
   encode      Encode an uploaded song so it can be retaken or rendered again
   reference   Prepare a song as the voice or the style of new songs
   rerender    Make a finished song's audio again from its music tokens
-  export      Save a song's audio
+  export      Save a song's audio or a complete Logic Pro / Cook DAW pack
+  loops       Cut BPM/bar-snapped seamless loops from a song and optional stems
+  styles      List, search, or blend curated Style DNA presets (The-Dream, Stevie Wonder, 70s-2000s R&B, 90s-2010s Hip-Hop)
+  sweep       Generate a batch of seed variations sequentially and rank them into an HTML/JSON audition sheet
   upload      Add an audio file to the library
   edit        Change song title or uploaded lyrics/description
   sheetsage2  Check or configure SheetSage2
@@ -56,8 +59,6 @@ Options:
 
 ACEMUSIC_HOST selects the service. ps only checks status. Built-in examples work offline.
 ```
-
-<a id="setup"></a>
 
 ## setup
 
@@ -82,8 +83,6 @@ Options:
   -h, --help                   Print help
 ```
 
-<a id="hardware"></a>
-
 ## hardware
 
 ```text
@@ -97,8 +96,6 @@ Options:
   -h, --help   Print help
 ```
 
-<a id="update"></a>
-
 ## update
 
 ```text
@@ -111,8 +108,6 @@ Options:
   -q, --quiet  Suppress progress on stderr
   -h, --help   Print help
 ```
-
-<a id="download"></a>
 
 ## download
 
@@ -136,8 +131,6 @@ Options:
       --dry-run                Show what would be downloaded and stop
   -h, --help                   Print help
 ```
-
-<a id="serve"></a>
 
 ## serve
 
@@ -189,6 +182,12 @@ Options:
           Unload LM before audio inference; disables streaming overlap
       --fixed-window
           Use fixed 768-frame audio workers (already enabled)
+      --offline
+          Force offline privacy mode (disable updates and online cloud providers)
+      --allow-online
+          Allow online cloud providers and update checks for this launch
+      --allow-unauthenticated-remote
+          Allow non-loopback HTTP access without ACEMUSIC_API_TOKEN (not recommended)
       --models <models>
           Directory containing lm/, drafter/, dit/ and decoder/
       --target <target>
@@ -223,8 +222,6 @@ Options:
 Native Rust HTTP service, queue and library. Set ACEMUSIC_PYTHON to the existing model environment. Inference and hyperparameters remain in Python.
 ```
 
-<a id="service"></a>
-
 ## service
 
 ```text
@@ -239,8 +236,6 @@ Commands:
 Options:
   -h, --help  Print help
 ```
-
-<a id="service-start"></a>
 
 ## service start
 
@@ -296,6 +291,12 @@ Options:
           Unload LM before audio inference; disables streaming overlap
       --fixed-window
           Use fixed 768-frame audio workers (already enabled)
+      --offline
+          Force offline privacy mode (disable updates and online cloud providers)
+      --allow-online
+          Allow online cloud providers and update checks for this launch
+      --allow-unauthenticated-remote
+          Allow non-loopback HTTP access without ACEMUSIC_API_TOKEN (not recommended)
       --models <models>
           Directory containing lm/, drafter/, dit/ and decoder/
       --target <target>
@@ -328,8 +329,6 @@ Options:
 Always starts a detached background service; this client waits for model readiness. Ctrl-C only ends the wait. Use `acemusic serve` for foreground logs and Ctrl-C shutdown. Use `acemusic service stop` to close either mode. Startup flags apply to this launch, not future defaults.
 ```
 
-<a id="service-stop"></a>
-
 ## service stop
 
 ```text
@@ -342,8 +341,6 @@ Options:
   -q, --quiet  Suppress progress on stderr
   -h, --help   Print help
 ```
-
-<a id="run"></a>
 
 ## run
 
@@ -364,6 +361,9 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
       --example <example>            Built-in example number or saved prompt ID
       --duration <duration>          Seconds, capped at 600 (model decides when omitted)
       --seed <seed>                  Sampling seed; replay also depends on backend and concurrency
@@ -379,12 +379,13 @@ Options:
       --whole-song                   Render once after all music tokens
       --no-think                     ACE-Step 1.5: the language model writes only the plan, and the DiT makes the song from it without music tokens
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
+      --raw-caption                  Lock plan_caption and plan_caption_prompt to your exact prompt (bypass planner rewrite)
+      --style-dna <style-dna>        Curated Style DNA preset ID (run `acemusic styles` to list; enables --raw-caption by default)
+      --blend <blend>                Secondary Style DNA preset blend as ID[:WEIGHT] (e.g. stevie-rhodes-ballad:0.35); repeatable
       --plan-caption-prompt          After the plan, use its given description in place of the prompt's
       --concurrency <concurrency>    Allow grouping with other requests; does not create N songs
   -h, --help                         Print help
 ```
-
-<a id="plan"></a>
 
 ## plan
 
@@ -416,8 +417,6 @@ Options:
 Fields: bpm, caption, duration, keyscale, language, timesignature. Lines starting with # are ignored.
 ```
 
-<a id="profile"></a>
-
 ## profile
 
 ```text
@@ -443,8 +442,6 @@ Options:
   -h, --help                       Print help
 ```
 
-<a id="examples"></a>
-
 ## examples
 
 ```text
@@ -460,8 +457,6 @@ Options:
       --mine                 List saved prompts
   -h, --help                 Print help
 ```
-
-<a id="prompt"></a>
 
 ## prompt
 
@@ -485,8 +480,6 @@ Options:
   -h, --help                       Print help
 ```
 
-<a id="list"></a>
-
 ## list
 
 ```text
@@ -500,8 +493,6 @@ Options:
       --limit <limit>  Maximum rows; 0 for all [default: 20]
   -h, --help           Print help
 ```
-
-<a id="show"></a>
 
 ## show
 
@@ -522,8 +513,6 @@ Options:
   -h, --help     Print help
 ```
 
-<a id="score"></a>
-
 ## score
 
 ```text
@@ -541,8 +530,6 @@ Options:
       --format <format>  Score format; defaults to output extension, otherwise abc [possible values: abc, midi, musicxml]
   -h, --help             Print help
 ```
-
-<a id="separate"></a>
 
 ## separate
 
@@ -567,8 +554,6 @@ Options:
 
 Stems are kept with the song and open in the editor. Saved stems keep the song's loudness, so they add up to the exported song. Each model's license applies to its output.
 ```
-
-<a id="picture"></a>
 
 ## picture
 
@@ -605,8 +590,6 @@ Options:
 Pictures stay with the song; choose among them with Change artwork in the page. Songs come first: a drawing waits while a song is made. Each model's license applies to its pictures.
 ```
 
-<a id="video"></a>
-
 ## video
 
 ```text
@@ -634,8 +617,6 @@ Options:
 
 A browser draws the video on this computer's graphics card: Chrome, Edge, Chromium or Brave without a window, or the usual browser when none of them is installed.
 ```
-
-<a id="project"></a>
 
 ## project
 
@@ -686,8 +667,6 @@ Options:
 Several agents can work on one project at once, beside the person who has it open in the page. Changes to different clips are both kept. Seeing and exporting a project needs Chrome, Edge, Chromium or Brave.
 ```
 
-<a id="mcp"></a>
-
 ## mcp
 
 ```text
@@ -701,8 +680,6 @@ Options:
 An assistant starts this by itself. Connect one in the page under Settings, Assistants.
 ```
 
-<a id="ps"></a>
-
 ## ps
 
 ```text
@@ -715,8 +692,6 @@ Options:
   -q, --quiet  Suppress progress on stderr
   -h, --help   Print help
 ```
-
-<a id="pause"></a>
 
 ## pause
 
@@ -734,8 +709,6 @@ Options:
   -h, --help   Print help
 ```
 
-<a id="stop"></a>
-
 ## stop
 
 ```text
@@ -751,8 +724,6 @@ Options:
   -q, --quiet  Suppress progress on stderr
   -h, --help   Print help
 ```
-
-<a id="resume"></a>
 
 ## resume
 
@@ -771,10 +742,11 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
   -h, --help                         Print help
 ```
-
-<a id="retake"></a>
 
 ## retake
 
@@ -793,6 +765,9 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
       --at <at>                      Seconds to keep
       --seed <seed>                  New sampling seed
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
@@ -801,10 +776,6 @@ Options:
       --description <description>    New description for the music to be made; default: the song's
   -h, --help                         Print help
 ```
-
-<a id="export"></a>
-
-<a id="replace"></a>
 
 ## replace
 
@@ -823,6 +794,9 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
       --from <from>                  Start of the section in seconds
       --to <to>                      End of the section in seconds; the same as --from inserts music there
       --next-line <next-line>        Number of the lyrics line sung right after the section; default: the line after the changed words, or 0 (not used) when they begin a verse
@@ -857,6 +831,9 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
       --style <style>                Library song or audio file whose sound the new song follows
       --style-as <style-as>          Where the model finds the style: the prompt's reference slot, an earlier chat turn, or both [default: slot] [possible values: slot, turn, both]
       --bpm <bpm>                    New tempo, 30 to 300; the melody keeps the nearest pace
@@ -926,6 +903,9 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
       --seed <seed>                  New DiT seed
       --strength <strength>          How far the audio may move from the song's, above 0 and up to 1 (default 1: made from noise alone)
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
@@ -935,7 +915,7 @@ Options:
 ## export
 
 ```text
-Save a song's audio
+Save a song's audio or a complete Logic Pro / Cook DAW pack
 
 Usage: acemusic export [OPTIONS] <song>
 
@@ -949,10 +929,85 @@ Options:
       --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --mastering <mastering>        Mastering profile: default (-16 LUFS), streaming (-14 LUFS), loud (-9 LUFS), raw (-6 dBFS 24-bit), or raw32 (-6 dBFS 32-bit float) [possible values: default, streaming, loud, raw, raw32]
+      --tag                          Write release metadata tags (Title, Artist, BPM, Key, Lyrics, Cover) to exported audio; tag-free by default
+      --artist <artist>              Artist metadata tag when --tag is enabled (defaults to settings default_artist)
+      --daw-pack                     Export a complete Logic Pro & Cook DAW Pack folder (master, raw, stems, loops, MIDI, ABC, lyrics, manifest.json)
+      --float32                      With --daw-pack: also include a 32-bit float unmastered WAV (-6 dBFS)
+      --loops <loops>                With --daw-pack: comma-separated bar counts for seamless loops (e.g. 4,8,16; default 4,8)
   -h, --help                         Print help
 ```
 
-<a id="upload"></a>
+## loops
+
+```text
+Cut BPM/bar-snapped seamless loops from a song and optional stems
+
+Usage: acemusic loops [OPTIONS] <song>
+
+Arguments:
+  <song>  Song ID, unique ID prefix or exact title
+
+Options:
+      --json                   Print one JSON result
+  -q, --quiet                  Suppress progress on stderr
+      --bars <bars>            Comma-separated bar lengths (default 4,8)
+      --bpm <bpm>              Override BPM instead of using the song plan's BPM
+      --start-bar <start-bar>  Explicit starting bar index (0-based)
+      --stems                  Also cut synchronized loops for all separated stems
+      --mastering <mastering>  Mastering profile for loops (default raw) [possible values: default, streaming, loud, raw, raw32]
+  -o, --output <output>        Directory to save loop WAV files into
+  -h, --help                   Print help
+```
+
+## styles
+
+```text
+List, search, or blend curated Style DNA presets (The-Dream, Stevie Wonder, 70s-2000s R&B, 90s-2010s Hip-Hop)
+
+Usage: acemusic styles [OPTIONS]
+
+Options:
+      --json               Print one JSON result
+  -q, --quiet              Suppress progress on stderr
+      --family <family>    Filter by family: the-dream, stevie-wonder, rnb-70s-2000s, hiphop-90s-2010s, custom
+      --query <query>      Match preset ID, name, era, or sonic descriptors
+      --compose <compose>  Preview a composed prompt for this primary Style DNA preset ID
+      --blend <blend>      With --compose: secondary Style DNA blend as ID[:WEIGHT]; repeatable
+      --notes <notes>      With --compose: extra producer notes appended to the prompt
+      --bpm <bpm>          With --compose: override BPM
+      --key <key>          With --compose: override key signature
+      --instrumental       With --compose: omit vocal descriptors
+      --abc                With --compose: include the preset's starter ABC chord progression
+  -h, --help               Print help
+```
+
+## sweep
+
+```text
+Generate a batch of seed variations sequentially and rank them into an HTML/JSON audition sheet
+
+Usage: acemusic sweep [OPTIONS] [description]
+
+Arguments:
+  [description]  Prompt description or extra notes when --style-dna is set
+
+Options:
+      --json                       Print one JSON result
+  -q, --quiet                      Suppress progress on stderr
+      --lyrics <lyrics>            Lyrics text
+      --lyrics-file <lyrics-file>  UTF-8 lyrics file; '-' reads stdin
+      --style-dna <style-dna>      Primary Style DNA preset ID
+      --blend <blend>              Secondary Style DNA blend as ID[:WEIGHT]; repeatable
+      --seeds <seeds>              Number of sequential takes to generate (default 4)
+      --seed <seed>                Starting seed (increments by 1 per take)
+      --duration <duration>        Target length in seconds
+      --abc                        Generate an ABC score before the music
+      --raw-caption                Lock plan_caption to your exact prompt
+      --mastering <mastering>      Mastering profile for audition WAVs (default streaming) [possible values: default, streaming, loud, raw, raw32]
+  -o, --output <output>            Folder for audition WAVs and audition.html (default ./auditions)
+  -h, --help                       Print help
+```
 
 ## upload
 
@@ -969,8 +1024,6 @@ Options:
   -q, --quiet  Suppress progress on stderr
   -h, --help   Print help
 ```
-
-<a id="edit"></a>
 
 ## edit
 
@@ -991,8 +1044,6 @@ Options:
       --description <description>  Uploaded song description
   -h, --help                       Print help
 ```
-
-<a id="sheetsage2"></a>
 
 ## sheetsage2
 

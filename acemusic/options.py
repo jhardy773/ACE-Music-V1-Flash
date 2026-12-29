@@ -173,12 +173,21 @@ def validate_options(values: dict) -> dict:
     # on the plan's description, and the music tokens follow the plan. Only kept when given, so
     # requests without it keep their stored options unchanged.
     # A boolean only: a string such as "false" must not switch on a change to generation.
+    raw_caption = values.get("raw_caption", False)
+    if raw_caption is None:
+        raw_caption = False
+    if not isinstance(raw_caption, bool):
+        raise ValueError("raw_caption must be true or false")
     caption_prompt = values.get("plan_caption_prompt", False)
     if caption_prompt is None:
         caption_prompt = False
     if not isinstance(caption_prompt, bool):
         raise ValueError("plan_caption_prompt must be true or false")
     plan_caption = " ".join(str(values.get("plan_caption") or "").split())
+    if raw_caption and not plan_caption and out.get("caption"):
+        plan_caption = out["caption"]
+        caption_prompt = True
+        out["raw_caption"] = True
     if plan_caption:
         if len(plan_caption) > 2048:
             raise ValueError("plan_caption must fit 2048 characters")
