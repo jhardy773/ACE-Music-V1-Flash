@@ -138,11 +138,15 @@ function groupOptions(selectEl, presets, allowEmptyLabel) {
 }
 
 function activeSongId() {
+  const fromDownload = document.getElementById("download")?.dataset?.session;
+  if (fromDownload) return fromDownload;
+  const fromQuery = new URLSearchParams(window.location.search).get("session");
+  if (fromQuery) return fromQuery;
   const hash = window.location.hash || "";
   const m = hash.match(/([0-9a-f]{8,32})/i);
   if (m) return m[1];
-  const selected = document.querySelector("[data-song-id].active, [data-session-id].active, [data-id].selected");
-  return selected?.dataset?.songId || selected?.dataset?.sessionId || selected?.dataset?.id || null;
+  const selected = document.querySelector("[aria-current='true'][data-session], [data-song-id].active, [data-session-id].active, [data-id].selected");
+  return selected?.dataset?.session || selected?.dataset?.songId || selected?.dataset?.sessionId || selected?.dataset?.id || null;
 }
 
 async function initProducerMode() {

@@ -54,6 +54,7 @@ const metadataCells = new Map(["bpm","keyscale","timesignature","duration","lang
   return [key,dd];
 }));
 let currentState="idle", lastInfo, audioView=["paused",0,0];
+let launchPlan=null, visualsTab;
 // The small window of the desktop client, in place of the minimized main one.
 let mini, pets, savedPet;
 
@@ -4202,7 +4203,6 @@ $("upload-file").onchange=async(e)=>{
 // Settings: how the models run, where they are read from and where generated audio is
 // kept. Saving restarts the service with them; the page reloads once it answers again.
 const LAUNCH_SWITCHES=["low_vram","split_vocab","decoder_half"];
-let launchPlan=null;
 // The cap only applies while the audio models take turns.
 const showAudioBudget=()=>{
   $("launch-audio_vram_gib").disabled=!$("launch-low_vram").checked;
@@ -4894,7 +4894,6 @@ async function openVisuals(song) {
   } catch(e) { error(e.message); }
 }
 $("song-visuals").onclick=()=>{ if(active) openFilm(active); };
-let visualsTab;
 async function showVisualsTab() {
   try {
     const {VisualsTab}=await import("/visuals-tab.js");
