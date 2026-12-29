@@ -293,6 +293,15 @@ class Pipeline(WholeSong):
         return dict(capability="song_generate", params=params)
 
     def call(self, path, body=None, idempotency=None):
+        if os.environ.get("ACEMUSIC_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on"):
+            raise Refused(
+                403,
+                dict(
+                    message="Online ACE Music API is disabled in offline mode (set ACEMUSIC_OFFLINE=0 or pass --allow-online)",
+                    type="offline",
+                    retryable=False,
+                ),
+            )
         key = api_key()
         if not key:
             raise Refused(401, dict(message="Enter an ACE Music API key first", type="missing", retryable=False))

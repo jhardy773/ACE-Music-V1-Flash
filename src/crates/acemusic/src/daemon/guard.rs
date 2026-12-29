@@ -45,10 +45,65 @@ fn loopback(name: &str) -> bool {
     address.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// A 403 reply for a request that must not reach the API, or `None` to let it through.
+/// Extract bearer token from Authorization: Bearer <tok> or X-ACEMusic-Token header.
+fn presented_token<'a>(auth: Option<&'a str>, custom: Option<&'a str>) -> Option<&'a str> {
+    if let Some(header) = auth {
+        let trimmed = header.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("Bearer ")
+            .or_else(|| trimmed.strip_prefix("bearer "))
+        {
+            let tok = rest.trim();
+            if !tok.is_empty() {
+                return Some(tok);
+            }
+        }
+    }
+    custom.map(str::trim).filter(|tok| !tok.is_empty())
+}
+
+/// Evaluate bearer-token authorization for `/api/*` requests.
+fn auth_error(
+    path: &str,
+    host: Option<&str>,
+    presented: Option<&str>,
+    expected: Option<&str>,
+    allow_unauth_remote: bool,
+) -> Option<&'static str> {
+    if !path.starts_with("/api/") {
+        return None;
+    }
+    let is_loopback = host
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .is_some_and(|h| loopback(host_name(h)));
+    match expected {
+        Some(secret) => match presented {
+            Some(tok) if acemusic::privacy::constant_time_eq(tok.as_bytes(), secret.as_bytes()) => {
+                None
+            }
+            _ => Some("Valid API bearer token required"),
+        },
+        None => {
+            if !is_loopback && !allow_unauth_remote {
+                Some("ACEMUSIC_API_TOKEN is required for non-loopback access")
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// A 403/401 reply for a request that must not reach the API, or `None` to let it through.
 pub fn check(parts: &axum::http::request::Parts) -> Option<axum::response::Response> {
     use axum::response::IntoResponse;
-    let header = |name| {
+    let header = |name: axum::http::HeaderName| {
+        parts
+            .headers
+            .get(name)
+            .map(|value| value.to_str().unwrap_or(""))
+    };
+    let custom_header = |name: &'static str| {
         parts
             .headers
             .get(name)
@@ -57,19 +112,41 @@ pub fn check(parts: &axum::http::request::Parts) -> Option<axum::response::Respo
     // HTTP/1.1 carries the name in Host; an absolute request target carries it in the URI.
     let host =
         header(axum::http::header::HOST).or_else(|| parts.uri.authority().map(|a| a.as_str()));
-    let error = refuse_with(
+    if let Some(error) = refuse_with(
         parts.method.as_str(),
         host,
         header(axum::http::header::ORIGIN),
         allowed_hosts(),
-    )?;
-    Some(
-        (
-            axum::http::StatusCode::FORBIDDEN,
-            axum::Json(serde_json::json!({"error": error})),
-        )
-            .into_response(),
-    )
+    ) {
+        return Some(
+            (
+                axum::http::StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({"error": error})),
+            )
+                .into_response(),
+        );
+    }
+    let expected = acemusic::privacy::api_token();
+    let presented = presented_token(
+        header(axum::http::header::AUTHORIZATION),
+        custom_header("x-acemusic-token"),
+    );
+    if let Some(error) = auth_error(
+        parts.uri.path(),
+        host,
+        presented,
+        expected.as_deref(),
+        acemusic::privacy::allow_unauthenticated_remote(),
+    ) {
+        return Some(
+            (
+                axum::http::StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({"error": error})),
+            )
+                .into_response(),
+        );
+    }
+    None
 }
 
 fn refuse_with(
@@ -212,5 +289,62 @@ mod tests {
             Some("evil.example"),
             Some("https://evil.example")
         ));
+    }
+
+    #[test]
+    fn bearer_token_and_remote_enforcement() {
+        use super::{auth_error, presented_token};
+
+        assert_eq!(
+            presented_token(Some("Bearer my-secret"), None),
+            Some("my-secret")
+        );
+        assert_eq!(
+            presented_token(Some("bearer my-secret"), None),
+            Some("my-secret")
+        );
+        assert_eq!(presented_token(None, Some("alt-tok")), Some("alt-tok"));
+        assert_eq!(presented_token(Some("Basic abc"), None), None);
+
+        // Loopback with no token configured is allowed.
+        assert!(auth_error("/api/info", Some("127.0.0.1:23765"), None, None, false).is_none());
+        // Non-API static assets are never blocked by API token auth.
+        assert!(auth_error("/", Some("127.0.0.1:23765"), None, Some("secret"), false).is_none());
+        // Loopback with token configured requires exact match.
+        assert!(auth_error("/api/info", Some("127.0.0.1:23765"), None, Some("secret"), false).is_some());
+        assert!(
+            auth_error(
+                "/api/info",
+                Some("127.0.0.1:23765"),
+                Some("wrong"),
+                Some("secret"),
+                false
+            )
+            .is_some()
+        );
+        assert!(
+            auth_error(
+                "/api/info",
+                Some("127.0.0.1:23765"),
+                Some("secret"),
+                Some("secret"),
+                false
+            )
+            .is_none()
+        );
+        // Non-loopback host without token is rejected unless explicitly allowed.
+        assert!(auth_error("/api/info", Some("mac.tailnet.ts.net"), None, None, false).is_some());
+        assert!(auth_error("/api/info", Some("mac.tailnet.ts.net"), None, None, true).is_none());
+        // Non-loopback host with valid token is allowed.
+        assert!(
+            auth_error(
+                "/api/info",
+                Some("mac.tailnet.ts.net"),
+                Some("secret"),
+                Some("secret"),
+                false
+            )
+            .is_none()
+        );
     }
 }

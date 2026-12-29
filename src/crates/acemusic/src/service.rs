@@ -75,6 +75,10 @@ impl Service {
         })
     }
 
+    fn auth_header() -> Option<String> {
+        acemusic::privacy::api_token().map(|token| format!("Bearer {token}"))
+    }
+
     fn response(
         &self,
         method: &str,
@@ -83,20 +87,29 @@ impl Service {
         timeout: Option<Duration>,
     ) -> Result<Response<Body>> {
         let url = format!("{}{path}", self.host);
+        let auth = Self::auth_header();
         let response = if method == "GET" {
-            self.agent
+            let mut req = self
+                .agent
                 .get(&url)
                 .config()
                 .timeout_global(timeout)
-                .build()
-                .call()
+                .build();
+            if let Some(ref bearer) = auth {
+                req = req.header("Authorization", bearer);
+            }
+            req.call()
         } else {
-            self.agent
+            let mut req = self
+                .agent
                 .post(&url)
                 .config()
                 .timeout_global(timeout)
-                .build()
-                .send_json(body.unwrap_or(&Value::Null))
+                .build();
+            if let Some(ref bearer) = auth {
+                req = req.header("Authorization", bearer);
+            }
+            req.send_json(body.unwrap_or(&Value::Null))
         }
         .with_context(|| format!("could not reach the ACE Music service at {}", self.host))?;
         self.check(response, method, path)
@@ -122,11 +135,14 @@ impl Service {
 
     /// Send bytes, a piece of a file.
     pub fn send(&self, path: &str, body: &[u8]) -> Result<Value> {
-        let response = self
+        let mut req = self
             .agent
             .post(format!("{}{path}", self.host))
-            .header("Content-Type", "application/octet-stream")
-            .send(body)?;
+            .header("Content-Type", "application/octet-stream");
+        if let Some(bearer) = Self::auth_header() {
+            req = req.header("Authorization", &bearer);
+        }
+        let response = req.send(body)?;
         Ok(self.check(response, "POST", path)?.body_mut().read_json()?)
     }
 
@@ -258,12 +274,15 @@ impl Service {
         let encoded =
             percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC)
                 .to_string();
-        let response = self
+        let mut req = self
             .agent
             .post(format!("{}/api/library/upload", self.host))
             .header("Content-Type", "application/octet-stream")
-            .header("X-Filename", &encoded)
-            .send(fs::File::open(path)?)?;
+            .header("X-Filename", &encoded);
+        if let Some(bearer) = Self::auth_header() {
+            req = req.header("Authorization", &bearer);
+        }
+        let response = req.send(fs::File::open(path)?)?;
         Ok(self
             .check(response, "POST", "/api/library/upload")?
             .body_mut()

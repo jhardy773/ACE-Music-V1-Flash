@@ -1167,22 +1167,29 @@ mod tests {
     #[test]
     fn apple_silicon_gets_only_the_order_of_the_stages() {
         let root = models(&["lm", "drafter"]);
-        let mac = |chip: &str| Hardware {
-            os: "macos",
-            arch: "aarch64",
-            ram_bytes: Some(16 << 30),
-            unified_memory: true,
-            gpus: vec![Gpu {
-                index: 0,
-                vendor: "apple",
-                name: chip.into(),
-                family: Family::Unknown,
-                total_bytes: 16 << 30,
-                free_bytes: None,
-                cuda_uuid: None,
-                driver: None,
-            }],
-            simulated: false,
+        let mac = |chip: &str| {
+            let mem = if chip.contains("Max") || chip.contains("Ultra") {
+                64 << 30
+            } else {
+                16 << 30
+            };
+            Hardware {
+                os: "macos",
+                arch: "aarch64",
+                ram_bytes: Some(mem),
+                unified_memory: true,
+                gpus: vec![Gpu {
+                    index: 0,
+                    vendor: "apple",
+                    name: chip.into(),
+                    family: Family::Unknown,
+                    total_bytes: mem,
+                    free_bytes: None,
+                    cuda_uuid: None,
+                    driver: None,
+                }],
+                simulated: false,
+            }
         };
         let small = decide(
             &mac("Apple M2"),

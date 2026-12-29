@@ -43,9 +43,9 @@ pub fn release_page(version: &str) -> String {
     )
 }
 
-/// Whether the automatic check is on: it is unless the settings turn it off.
+/// Whether the automatic check is on: disabled when offline privacy mode is active.
 pub fn automatic(settings: &Value) -> bool {
-    settings[AUTO] != false
+    crate::privacy::allow_update_checks() && settings[AUTO] != false
 }
 
 /// Whether the desktop client may download a release it finds without asking first.
@@ -192,6 +192,13 @@ fn report(found: &Result<Found>) -> Value {
 
 /// Check now and remember the answer for [`status`].
 pub fn check() -> Value {
+    if !crate::privacy::allow_update_checks() {
+        let mut s = status();
+        s["available"] = json!(false);
+        s["latest"] = Value::Null;
+        s["error"] = Value::Null;
+        return s;
+    }
     let checked = report(&latest());
     *LAST.lock().unwrap() = Some(checked);
     status()
@@ -203,6 +210,7 @@ pub fn status() -> Value {
     let settings = crate::settings::read();
     let mut status = json!({
         "current": CURRENT,
+        "offline": crate::privacy::offline_mode(),
         "auto": automatic(&settings),
         "auto_download": auto_download(&settings),
         "skipped": settings[SKIPPED].as_str(),

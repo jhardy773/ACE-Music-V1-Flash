@@ -228,6 +228,7 @@ pub fn save_key(id: &str, key: &str) -> Result<()> {
 /// Ask the ACE Music API whether it knows a key, which costs nothing, so that a mistyped one is
 /// found here and not with the first song. Without an answer the key is taken as it is.
 pub fn check_key(id: &str, key: &str) -> Result<()> {
+    crate::privacy::require_online("Online provider key verification")?;
     let Some(provider) = provider(id).filter(|provider| provider.songs) else {
         return Ok(());
     };
@@ -693,6 +694,7 @@ impl Job {
 /// Make one clip and save it as an MP4. `going` is told a share of the usual time and answers
 /// whether to go on; false when it ended the work.
 pub fn make(model: &Model, request: &Request, mut going: impl FnMut(f64) -> bool) -> Result<bool> {
+    crate::privacy::require_online("Online video/cloud generation")?;
     model.check()?;
     let provider = model.provider().context("Enter an API key first")?;
     let service = Service {

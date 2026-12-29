@@ -723,7 +723,7 @@ exec "$here/server.py" "$@"
         self.assertEqual(json.loads(settings.read_text())["minimized"], "player")
 
     def test_the_source_of_downloads_is_kept(self):
-        self.assertEqual(self.call("/api/downloads"), {"source": "auto"})
+        self.assertEqual(self.call("/api/downloads"), {"source": "official"})
         for wrong in ({}, {"source": "https://example.org"}, {"source": None}):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 self.call("/api/downloads", wrong)
@@ -1303,7 +1303,7 @@ exec "$here/server.py" "$@"
         for name in ("FAL_KEY", "ARK_API_KEY", "BYTEPLUS_ARK_API_KEY", "OPENROUTER_API_KEY", "REPLICATE_API_TOKEN", "WAVESPEED_API_KEY"):
             self.env.pop(name, None)
         self.env["ACEMUSIC_ONLINE_VIDEO"] = f"http://127.0.0.1:{online.server_port}"
-        self.start("--models", str(self.root / "models"))
+        self.start("--allow-online", "--models", str(self.root / "models"))
 
         def refused(path, body):
             with self.assertRaises(urllib.error.HTTPError) as caught:

@@ -344,15 +344,27 @@ fn nvidia_plan(os: &str, total_bytes: u64, free_bytes: Option<u64>, family: Fami
 /// language model wrote, and 20.48 s of new audio arrived every 70 s or more. The Max and
 /// Ultra chips have several times its GPU; the bundled reference was streamed on an M5 Max.
 pub fn for_apple(chip: &str) -> Plan {
+    for_apple_memory(chip, None)
+}
+
+/// Apple silicon plan with unified-memory guardrails for 16–24 GiB Macs.
+pub fn for_apple_memory(chip: &str, ram_bytes: Option<u64>) -> Plan {
     let words: Vec<&str> = chip.split_whitespace().collect();
     let large = words.iter().any(|word| matches!(*word, "Max" | "Ultra"));
+    let constrained_ram = ram_bytes.is_some_and(|bytes| bytes > 0 && bytes <= 24 * GIB);
     let measured = if large {
         words.contains(&"M5") && words.contains(&"Max")
     } else {
         words.contains(&"M2") && !words.contains(&"Pro")
     };
     let mut notes = Vec::new();
-    if !large {
+    if constrained_ram {
+        notes.push(
+            "16–24 GiB unified memory detected: using 4-bit MLX + staged mode and automatic \
+             worker unloading before stem separation or audio encoding."
+                .into(),
+        );
+    } else if !large {
         notes.push(
             "On this chip the audio models render a window more slowly than it plays, so the song \
              is written first and rendered afterwards."
@@ -365,7 +377,9 @@ pub fn for_apple(chip: &str) -> Plan {
     Plan {
         runtime: Runtime::Mlx,
         supported: true,
-        tier: if large {
+        tier: if constrained_ram {
+            "Apple silicon (16–24 GB)"
+        } else if large {
             "Apple Max and Ultra"
         } else {
             "Apple silicon"
@@ -373,7 +387,7 @@ pub fn for_apple(chip: &str) -> Plan {
         // What MLX loads unless the page asks for another: 4-bit, from `lm-mlx-4bit` when
         // it is installed, else quantized from `lm` as it loads.
         precision: Precision::Int4,
-        staged: !large,
+        staged: !large || constrained_ram,
         drafter: Drafter::Yes,
         low_vram: false,
         split_vocab: false,
@@ -517,7 +531,7 @@ pub fn recommend(hardware: &Hardware) -> Option<Plan> {
             gpu.free_bytes,
             gpu.family,
         )),
-        "apple" => Some(for_apple(&gpu.name)),
+        "apple" => Some(for_apple_memory(&gpu.name, hardware.ram_bytes)),
         "amd" => Some(for_rocm(hardware.os, gpu.total_bytes, gpu.free_bytes)),
         // A Moore Threads card runs a MUSA environment the user prepares with pip, not the
         // locked CUDA one. No row is measured for it, so this returns nothing; the launcher
@@ -850,5 +864,22 @@ mod tests {
             Some(Precision::Bf16)
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn apple_silicon_16_to_24_gb_forces_staged_and_int4() {
+        let mac_16 = for_apple_memory("Apple M3 Pro", Some(16 * GIB));
+        assert_eq!(mac_16.precision, Precision::Int4);
+        assert!(mac_16.staged);
+        assert_eq!(mac_16.tier, "Apple silicon (16–24 GB)");
+
+        let mac_24_max = for_apple_memory("Apple M3 Max", Some(24 * GIB));
+        assert_eq!(mac_24_max.precision, Precision::Int4);
+        assert!(mac_24_max.staged);
+        assert_eq!(mac_24_max.tier, "Apple silicon (16–24 GB)");
+
+        let mac_64_max = for_apple_memory("Apple M5 Max", Some(64 * GIB));
+        assert!(!mac_64_max.staged);
+        assert_eq!(mac_64_max.tier, "Apple Max and Ultra");
     }
 }

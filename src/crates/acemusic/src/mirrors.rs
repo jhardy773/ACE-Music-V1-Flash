@@ -53,7 +53,7 @@ pub fn choice() -> Choice {
         .ok()
         .and_then(|name| Choice::parse(name.trim()))
         .or_else(|| Choice::parse(crate::settings::read()["download_source"].as_str()?))
-        .unwrap_or(Choice::Auto)
+        .unwrap_or(Choice::Official)
 }
 
 pub const HUGGING_FACE: &str = "https://huggingface.co/";

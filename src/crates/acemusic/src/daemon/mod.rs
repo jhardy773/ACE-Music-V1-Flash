@@ -863,6 +863,15 @@ enum SwitchFailure {
 }
 
 pub fn serve(options: &ArgMatches) -> Result<i32> {
+    // SAFETY: set once on the main thread before spawning worker threads.
+    if options.get_flag("offline") {
+        unsafe { std::env::set_var(acemusic::privacy::OFFLINE_ENV, "1") };
+    } else if options.get_flag("allow-online") {
+        unsafe { std::env::set_var(acemusic::privacy::OFFLINE_ENV, "0") };
+    }
+    if options.get_flag("allow-unauthenticated-remote") {
+        unsafe { std::env::set_var(acemusic::privacy::ALLOW_UNAUTH_REMOTE_ENV, "1") };
+    }
     let mut options = options.clone();
     let mut switch_failure = None;
     let mut attempt = None;
